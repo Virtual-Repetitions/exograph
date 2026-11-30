@@ -25,6 +25,11 @@ JWT authentication may be specified by configuring one of the following environm
 
 - `EXO_INTROSPECTION`: Whether to enable introspection. Defaults to `true` in development and `false` in production.
 - `EXO_MAX_SELECTION_DEPTH`: The maximum allowed selection depth of a GraphQL query. Defaults to `15`.
+- `EXO_MAX_DOCUMENT_DEPTH`: The deepest bracket nesting (`{`, `[` and `(` counted together, outside strings and comments) accepted in a GraphQL document. Checked before parsing. Defaults to `64`.
+- `EXO_MAX_FRAGMENT_DEPTH`: The most fragment spreads allowed along any path of a GraphQL document (a fragment that spreads a fragment that spreads another, and so on). Defaults to `32`.
+- `EXO_MAX_FRAGMENT_SPREADS`: The most fragment spreads expanded while validating one operation. Defaults to `1000`.
+
+The parser and validator recurse once per level of nesting and per fragment spread; these three limits bound that work. A document over a limit gets an ordinary GraphQL validation error that names the limit. Raise a limit only as far as your clients need.
 
 ## Logging
 
