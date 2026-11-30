@@ -25,7 +25,11 @@ use crate::{
     validation::validation_error::ValidationError,
 };
 
-use super::{operation::ValidatedOperation, selection_set_validator::SelectionSetValidator};
+use super::{
+    document_limits::DocumentLimits,
+    operation::ValidatedOperation,
+    selection_set_validator::{FragmentBudget, SelectionSetValidator},
+};
 
 /// Context for validating an operation.
 pub struct OperationValidator<'a> {
@@ -35,6 +39,7 @@ pub struct OperationValidator<'a> {
     fragment_definitions: HashMap<Name, Positioned<FragmentDefinition>>,
     normal_query_depth_limit: usize,
     introspection_query_depth_limit: usize,
+    limits: DocumentLimits,
 }
 
 impl<'a> OperationValidator<'a> {
@@ -46,6 +51,7 @@ impl<'a> OperationValidator<'a> {
         fragment_definitions: HashMap<Name, Positioned<FragmentDefinition>>,
         normal_query_depth_limit: usize,
         introspection_query_depth_limit: usize,
+        limits: DocumentLimits,
     ) -> Self {
         Self {
             schema,
@@ -54,6 +60,7 @@ impl<'a> OperationValidator<'a> {
             fragment_definitions,
             normal_query_depth_limit,
             introspection_query_depth_limit,
+            limits,
         }
     }
 
@@ -126,16 +133,22 @@ impl<'a> OperationValidator<'a> {
         };
 
         let variables = self.validate_variables(operation.node.variable_definitions)?;
+        let fragment_budget = FragmentBudget::new(
+            self.limits.max_fragment_depth,
+            self.limits.max_fragment_spreads,
+        );
         let selection_set_validator = SelectionSetValidator::new(
             self.schema,
             container_type,
             &variables,
             &self.fragment_definitions,
+            &fragment_budget,
             None,
         );
 
         let fields = selection_set_validator.validate(
             &operation.node.selection_set,
+            0,
             0,
             &self.selection_depth_check(),
         )?;

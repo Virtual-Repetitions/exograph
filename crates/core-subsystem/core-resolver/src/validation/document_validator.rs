@@ -15,7 +15,10 @@ use tracing::instrument;
 
 use crate::introspection::definition::schema::Schema;
 
-use super::{operation::ValidatedOperation, operation_validator::OperationValidator};
+use super::{
+    document_limits::DocumentLimits, operation::ValidatedOperation,
+    operation_validator::OperationValidator,
+};
 
 /// Context for validating a document.
 pub struct DocumentValidator<'a> {
@@ -24,6 +27,7 @@ pub struct DocumentValidator<'a> {
     variables: Option<Map<String, Value>>,
     normal_query_depth_limit: usize,
     introspection_query_depth_limit: usize,
+    limits: DocumentLimits,
 }
 
 impl<'a> DocumentValidator<'a> {
@@ -40,7 +44,16 @@ impl<'a> DocumentValidator<'a> {
             variables,
             normal_query_depth_limit,
             introspection_query_depth_limit,
+            limits: DocumentLimits::default(),
         }
+    }
+
+    /// Use these limits instead of the defaults. Only the fragment limits apply here: the
+    /// nesting depth limit is checked on the document text, before parsing (see
+    /// [`super::document_limits::check_nesting_depth`]).
+    pub fn with_limits(mut self, limits: DocumentLimits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// Validate the query payload.
@@ -100,6 +113,7 @@ impl<'a> DocumentValidator<'a> {
             document.fragments,
             self.normal_query_depth_limit,
             self.introspection_query_depth_limit,
+            self.limits,
         );
 
         operation_validator.validate(raw_operation)

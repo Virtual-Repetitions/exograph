@@ -16,6 +16,7 @@ use async_graphql_value::Name;
 /// and transform the query into a validated form (in the process, validate the query).
 pub mod operation;
 
+pub mod document_limits;
 pub mod document_validator;
 
 mod arguments_validator;

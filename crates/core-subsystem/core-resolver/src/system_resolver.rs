@@ -37,8 +37,11 @@ use crate::{
     introspection::definition::schema::Schema,
     plugin::{SubsystemResolutionError, subsystem_graphql_resolver::SubsystemGraphQLResolver},
     validation::{
-        document_validator::DocumentValidator, field::ValidatedField,
-        operation::ValidatedOperation, validation_error::ValidationError,
+        document_limits::{DocumentLimits, check_nesting_depth},
+        document_validator::DocumentValidator,
+        field::ValidatedField,
+        operation::ValidatedOperation,
+        validation_error::ValidationError,
     },
 };
 
@@ -63,6 +66,7 @@ pub struct GraphQLSystemResolver {
     pub schema: Arc<Schema>,
     normal_query_depth_limit: usize,
     introspection_query_depth_limit: usize,
+    document_limits: DocumentLimits,
 }
 
 impl GraphQLSystemResolver {
@@ -76,6 +80,7 @@ impl GraphQLSystemResolver {
         env: Arc<dyn Environment>,
         normal_query_depth_limit: usize,
         introspection_query_depth_limit: usize,
+        document_limits: DocumentLimits,
     ) -> Self {
         #[cfg(not(target_family = "wasm"))]
         let trusted_documents =
@@ -97,6 +102,7 @@ impl GraphQLSystemResolver {
             schema,
             normal_query_depth_limit,
             introspection_query_depth_limit,
+            document_limits,
         }
     }
 
@@ -279,7 +285,7 @@ impl GraphQLSystemResolver {
         operation_name: Option<String>,
         variables: Option<Map<String, Value>>,
     ) -> Result<ValidatedOperation, ValidationError> {
-        let document = parse_query(query)?;
+        let document = parse_query(query, self.document_limits.max_nesting_depth)?;
 
         let document_validator = DocumentValidator::new(
             &self.schema,
@@ -287,7 +293,8 @@ impl GraphQLSystemResolver {
             variables,
             self.normal_query_depth_limit,
             self.introspection_query_depth_limit,
-        );
+        )
+        .with_limits(self.document_limits);
 
         document_validator.validate(document)
     }
@@ -346,7 +353,13 @@ macro_rules! exograph_execute_query {
 }
 
 #[instrument(name = "system_resolver::parse_query")]
-fn parse_query(query: &str) -> Result<ExecutableDocument, ValidationError> {
+fn parse_query(
+    query: &str,
+    max_nesting_depth: usize,
+) -> Result<ExecutableDocument, ValidationError> {
+    // The parser recurses once per level of nesting. Bound that depth before parsing.
+    check_nesting_depth(query, max_nesting_depth)?;
+
     async_graphql_parser::parse_query(query).map_err(|error| {
         error!(%error, "Failed to parse query");
         let (message, pos1, pos2) = match error {
@@ -390,6 +403,11 @@ fn parse_query(query: &str) -> Result<ExecutableDocument, ValidationError> {
             async_graphql_parser::Error::MissingOperation => {
                 ("Missing operation".to_string(), Pos::default(), None)
             }
+            async_graphql_parser::Error::RecursionLimitExceeded => (
+                "Selection sets are nested too deeply".to_string(),
+                Pos::default(),
+                None,
+            ),
             _ => ("Unknown error".to_string(), Pos::default(), None),
         };
 

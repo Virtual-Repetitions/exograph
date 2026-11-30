@@ -79,6 +79,15 @@ pub enum ValidationError {
         pos: Pos,
     },
 
+    #[error("Document nesting exceeds the maximum allowed depth {max_depth}")]
+    DocumentTooDeep { max_depth: usize, pos: Pos },
+
+    #[error("Fragment spreads nest deeper than the maximum allowed depth {max_depth}")]
+    FragmentSpreadsTooDeep { max_depth: usize, pos: Pos },
+
+    #[error("Operation expands more than the maximum allowed {max_spreads} fragment spreads")]
+    TooManyFragmentSpreads { max_spreads: usize, pos: Pos },
+
     #[error("Invalid value for '{value_name}': {range_detail}, {value_detail}")]
     ValueOutOfRange {
         value_name: String,
@@ -112,6 +121,9 @@ impl ValidationError {
             ValidationError::FragmentCycle(_, pos) => vec![*pos],
             ValidationError::SelectionSetTooDeep { pos, .. } => vec![*pos],
             ValidationError::ValueOutOfRange { pos, .. } => vec![*pos],
+            ValidationError::DocumentTooDeep { pos, .. } => vec![*pos],
+            ValidationError::FragmentSpreadsTooDeep { pos, .. } => vec![*pos],
+            ValidationError::TooManyFragmentSpreads { pos, .. } => vec![*pos],
         }
     }
 }
