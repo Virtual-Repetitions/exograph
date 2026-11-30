@@ -619,3 +619,23 @@ Covered by `integration-tests/services/basic/tests/nullable-args.exotest`.
 The explicit-null workarounds in `vreps-web` (#949) and `playbook-git` (#5915)
 remain harmless and can stay. Deployments are protected once `EXOGRAPH_TAG`
 reaches v0.34.4.
+
+## 14. Limits on document nesting and fragment spreads — added in v0.34.5
+
+**Status:** added in v0.34.5. Details are tracked privately.
+
+Three limits on GraphQL documents, each settable by an environment variable:
+
+- `EXO_MAX_DOCUMENT_DEPTH` (default 64): the deepest bracket nesting (`{`, `[` and
+  `(` together, outside strings and comments), checked on the document text before
+  parsing.
+- `EXO_MAX_FRAGMENT_DEPTH` (default 32): the most fragment spreads on any path of a
+  document, checked where the validator follows spreads.
+- `EXO_MAX_FRAGMENT_SPREADS` (default 1000): the most fragment spreads expanded
+  while validating one operation.
+
+A document over a limit gets an ordinary validation error that names the limit.
+See `docs/docs/cli-reference/environment.md`.
+
+Separately: that page says `EXO_MAX_SELECTION_DEPTH` defaults to 15, but
+`query_depth_limits` in `graphql-router/src/system_loader.rs` uses 5.
