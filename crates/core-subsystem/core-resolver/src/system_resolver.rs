@@ -415,6 +415,9 @@ fn parse_query(
     })
 }
 
+#[cfg(test)]
+mod document_limit_tests;
+
 #[derive(Error, Debug)]
 pub enum RequestError {
     #[error("Invalid body JSON {0}")]

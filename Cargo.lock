@@ -4982,6 +4982,8 @@ dependencies = [
  "http 1.4.0",
  "introspection-resolver",
  "sentry",
+ "serde_json",
+ "tokio",
  "tracing",
 ]
 

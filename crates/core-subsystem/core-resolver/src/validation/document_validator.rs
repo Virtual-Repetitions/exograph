@@ -121,7 +121,7 @@ impl<'a> DocumentValidator<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use super::*;
@@ -842,7 +842,7 @@ mod tests {
         serde_json::from_str(variables).unwrap()
     }
 
-    async fn create_test_schema() -> Schema {
+    pub(crate) async fn create_test_schema() -> Schema {
         let test_exo = r#"
             @postgres
             module LogModule {
