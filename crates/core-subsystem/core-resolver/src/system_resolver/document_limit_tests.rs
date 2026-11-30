@@ -213,6 +213,10 @@ async fn fragment_fan_out_beyond_the_spread_limit_is_refused() {
     }
 }
 
+/// A nesting shape: its name, the function that builds it `n` levels deep, and how many brackets
+/// it adds around those `n` levels.
+type NestingShape = (&'static str, fn(usize) -> String, usize);
+
 /// Every shape exactly at the nesting limit gets past the depth check and through the parser and
 /// validator on a default-sized stack; one more level is refused.
 #[tokio::test]
@@ -221,8 +225,7 @@ async fn documents_at_the_nesting_limit_are_parsed_and_validated() {
     let resolver = resolver(100).await;
     let limit = DEFAULT_MAX_NESTING_DEPTH;
 
-    // (shape, brackets the shape adds around its `n` levels)
-    let shapes: [(&str, fn(usize) -> String, usize); 5] = [
+    let shapes: [NestingShape; 5] = [
         ("list value", list_value, 2),
         ("object value", object_value, 2),
         ("selection sets", selection_sets, 2),
