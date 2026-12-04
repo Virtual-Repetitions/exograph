@@ -10,6 +10,7 @@ Both [development](development/overview.md) and [production](production/exo-serv
 
 - `EXO_SERVER_HOST`: The host address of the server. Defaults to `localhost` in development and `0.0.0.0` in production.
 - `EXO_SERVER_PORT`: The port of the server. Defaults to `9876`.
+- `EXO_SERVER_KEEP_ALIVE_SECS`: How many seconds an idle connection stays open for reuse. Defaults to `75`. Set it above the idle timeout of any proxy in front of the server, so the proxy never reuses a connection the server is closing. `0` disables keep-alive.
 - `EXO_PLAYGROUND_HTTP_PATH`: The path to serve the GraphQL playground. Defaults to `/playground`.
 - `EXO_GRAPHQL_HTTP_PATH`: The path to serve the GraphQL endpoint. Defaults to `/graphql`.
 - `EXO_CORS_DOMAINS`: A comma-separated list of domains to allow CORS requests from. Defaults to `*` in development and empty in production.
