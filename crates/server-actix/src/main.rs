@@ -30,6 +30,13 @@ use common::{
 use exo_env::{EnvError, Environment, SystemEnvironment};
 
 const EXO_SERVER_HOST: &str = "EXO_SERVER_HOST";
+const EXO_SERVER_KEEP_ALIVE_SECS: &str = "EXO_SERVER_KEEP_ALIVE_SECS";
+
+// How long an idle HTTP/1.1 connection stays open for reuse. The actix-web default is 5
+// seconds. A reverse proxy that pools connections can reuse one just as the server closes it,
+// and that request then fails with a connection reset. Keep this longer than the idle timeout
+// of the proxy in front (often 60 seconds). Zero disables keep-alive.
+const DEFAULT_KEEP_ALIVE_SECS: u64 = 75;
 
 #[derive(Error)]
 enum ServerError {
@@ -69,6 +76,15 @@ async fn main() -> Result<(), ServerError> {
         })
         .unwrap_or(9876);
 
+    let keep_alive_secs = env
+        .get(EXO_SERVER_KEEP_ALIVE_SECS)
+        .map(|secs_str| {
+            secs_str
+                .parse::<u64>()
+                .expect("Failed to parse EXO_SERVER_KEEP_ALIVE_SECS")
+        })
+        .unwrap_or(DEFAULT_KEEP_ALIVE_SECS);
+
     let env_clone = env.clone();
 
     let server = HttpServer::new(move || {
@@ -78,7 +94,8 @@ async fn main() -> Result<(), ServerError> {
                 middleware::TrailingSlash::Trim,
             ))
             .configure(configure_router(system_router.clone(), env_clone.clone()))
-    });
+    })
+    .keep_alive(time::Duration::from_secs(keep_alive_secs));
 
     let server_host = env.as_ref().get(EXO_SERVER_HOST);
 
