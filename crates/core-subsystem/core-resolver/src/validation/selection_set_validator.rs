@@ -7,6 +7,7 @@
 // the Business Source License, use of this software will be governed
 // by the Apache License, Version 2.0.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use async_graphql_parser::{
@@ -28,6 +29,49 @@ use crate::{
 
 use super::{arguments_validator::ArgumentValidator, underlying_type};
 
+/// How far fragment spreads may be followed while validating one operation.
+///
+/// Shared by every [SelectionSetValidator] of the operation, so the spread count covers the
+/// whole operation, not one selection set.
+#[derive(Debug)]
+pub struct FragmentBudget {
+    /// Most fragment spreads allowed on any one path from the operation to a field.
+    max_depth: usize,
+    /// Most fragment spreads expanded in the whole operation.
+    max_spreads: usize,
+    spreads_expanded: Cell<usize>,
+}
+
+impl FragmentBudget {
+    pub fn new(max_depth: usize, max_spreads: usize) -> Self {
+        Self {
+            max_depth,
+            max_spreads,
+            spreads_expanded: Cell::new(0),
+        }
+    }
+
+    /// Account for following one more spread, `depth` spreads deep. Checked before the
+    /// fragment is validated, so the limits apply before any further recursion.
+    fn follow(&self, depth: usize, pos: Pos) -> Result<(), ValidationError> {
+        if depth > self.max_depth {
+            return Err(ValidationError::FragmentSpreadsTooDeep {
+                max_depth: self.max_depth,
+                pos,
+            });
+        }
+        let expanded = self.spreads_expanded.get() + 1;
+        if expanded > self.max_spreads {
+            return Err(ValidationError::TooManyFragmentSpreads {
+                max_spreads: self.max_spreads,
+                pos,
+            });
+        }
+        self.spreads_expanded.set(expanded);
+        Ok(())
+    }
+}
+
 /// Context for validating a selection set.
 #[derive(Debug)]
 pub struct SelectionSetValidator<'a> {
@@ -36,6 +80,7 @@ pub struct SelectionSetValidator<'a> {
     container_type: &'a TypeDefinition,
     variables: &'a HashMap<Name, ConstValue>,
     fragment_definitions: &'a HashMap<Name, Positioned<FragmentDefinition>>,
+    fragment_budget: &'a FragmentBudget,
     is_introspection: Option<bool>,
 }
 
@@ -46,6 +91,7 @@ impl<'a> SelectionSetValidator<'a> {
         container_type: &'a TypeDefinition,
         variables: &'a HashMap<Name, ConstValue>,
         fragment_definitions: &'a HashMap<Name, Positioned<FragmentDefinition>>,
+        fragment_budget: &'a FragmentBudget,
         is_introspection: Option<bool>,
     ) -> Self {
         Self {
@@ -53,6 +99,7 @@ impl<'a> SelectionSetValidator<'a> {
             container_type,
             variables,
             fragment_definitions,
+            fragment_budget,
             is_introspection,
         }
     }
@@ -70,12 +117,14 @@ impl<'a> SelectionSetValidator<'a> {
         &self,
         selection_set: &Positioned<SelectionSet>,
         selection_depth: usize,
+        fragment_depth: usize,
         selection_depth_check: &impl Fn(usize, Option<bool>, Pos) -> Result<bool, ValidationError>,
     ) -> Result<Vec<ValidatedField>, ValidationError> {
         self.validate_selection_set(
             selection_set,
             HashSet::new(),
             selection_depth,
+            fragment_depth,
             selection_depth_check,
         )
         .map(|fields| fields.into_iter().map(|(_, field)| field).collect())
@@ -86,6 +135,7 @@ impl<'a> SelectionSetValidator<'a> {
         selection_set: &Positioned<SelectionSet>,
         fragment_trail: HashSet<String>,
         selection_depth: usize,
+        fragment_depth: usize,
         selection_depth_check: &impl Fn(usize, Option<bool>, Pos) -> Result<bool, ValidationError>,
     ) -> Result<Vec<(Pos, ValidatedField)>, ValidationError> {
         let fields = selection_set.node.items.iter().map(|selection| {
@@ -93,6 +143,7 @@ impl<'a> SelectionSetValidator<'a> {
                 selection,
                 fragment_trail.clone(),
                 selection_depth,
+                fragment_depth,
                 selection_depth_check,
             )
         });
@@ -169,11 +220,17 @@ impl<'a> SelectionSetValidator<'a> {
         selection: &Positioned<Selection>,
         fragment_trail: HashSet<String>,
         selection_depth: usize,
+        fragment_depth: usize,
         selection_depth_check: &impl Fn(usize, Option<bool>, Pos) -> Result<bool, ValidationError>,
     ) -> Result<Vec<(Pos, ValidatedField)>, ValidationError> {
         match &selection.node {
             Selection::Field(field) => self
-                .validate_field(field, selection_depth, selection_depth_check)
+                .validate_field(
+                    field,
+                    selection_depth,
+                    fragment_depth,
+                    selection_depth_check,
+                )
                 .map(|field| vec![field]),
             Selection::FragmentSpread(fragment_spread) => {
                 if fragment_trail.contains(&fragment_spread.node.fragment_name.node.to_string()) {
@@ -182,6 +239,9 @@ impl<'a> SelectionSetValidator<'a> {
                         fragment_spread.pos,
                     ));
                 }
+                let fragment_depth = fragment_depth + 1;
+                self.fragment_budget
+                    .follow(fragment_depth, fragment_spread.pos)?;
                 let fragment_trail = {
                     let mut fragment_trail = fragment_trail;
                     fragment_trail.insert(fragment_spread.node.fragment_name.node.to_string());
@@ -193,6 +253,7 @@ impl<'a> SelectionSetValidator<'a> {
                             &fragment_definition.selection_set,
                             fragment_trail,
                             selection_depth,
+                            fragment_depth,
                             selection_depth_check,
                         )
                     })
@@ -207,6 +268,7 @@ impl<'a> SelectionSetValidator<'a> {
         &self,
         field: &Positioned<Field>,
         selection_depth: usize,
+        fragment_depth: usize,
         selection_depth_check: &impl Fn(usize, Option<bool>, Pos) -> Result<bool, ValidationError>,
     ) -> Result<(Pos, ValidatedField), ValidationError> {
         // Special treatment for the __typename field, since we are not supposed to expose it as
@@ -264,6 +326,7 @@ impl<'a> SelectionSetValidator<'a> {
                 field_type_definition,
                 self.variables,
                 self.fragment_definitions,
+                self.fragment_budget,
                 is_introspection,
             );
 
@@ -273,6 +336,7 @@ impl<'a> SelectionSetValidator<'a> {
             let subfields = subfield_validator.validate(
                 &field.node.selection_set,
                 new_selection_depth,
+                fragment_depth,
                 selection_depth_check,
             )?;
 

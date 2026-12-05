@@ -16,12 +16,16 @@ use core_router::SystemLoadingError;
 use core_resolver::plugin::SubsystemGraphQLResolver;
 use core_resolver::{
     introspection::definition::schema::Schema, system_resolver::GraphQLSystemResolver,
+    validation::document_limits::DocumentLimits,
 };
 use exo_env::Environment;
 
 pub struct SystemLoader;
 
 const EXO_MAX_SELECTION_DEPTH: &str = "EXO_MAX_SELECTION_DEPTH";
+const EXO_MAX_DOCUMENT_DEPTH: &str = "EXO_MAX_DOCUMENT_DEPTH";
+const EXO_MAX_FRAGMENT_DEPTH: &str = "EXO_MAX_FRAGMENT_DEPTH";
+const EXO_MAX_FRAGMENT_SPREADS: &str = "EXO_MAX_FRAGMENT_SPREADS";
 
 impl SystemLoader {
     pub fn create_system_resolver(
@@ -39,6 +43,7 @@ impl SystemLoader {
 
         let (normal_query_depth_limit, introspection_query_depth_limit) =
             query_depth_limits(env.as_ref())?;
+        let document_limits = document_limits(env.as_ref())?;
 
         Ok(GraphQLSystemResolver::new(
             subsystem_resolvers,
@@ -49,6 +54,7 @@ impl SystemLoader {
             env,
             normal_query_depth_limit,
             introspection_query_depth_limit,
+            document_limits,
         ))
     }
 }
@@ -71,4 +77,88 @@ pub fn query_depth_limits(env: &dyn Environment) -> Result<(usize, usize), Syste
     }?;
 
     Ok((query_depth, DEFAULT_INTROSPECTION_QUERY_DEPTH))
+}
+
+/// Limits on document nesting and fragment use, each settable by an environment variable.
+///
+/// The parser and validator recurse per level of nesting and per fragment spread; these limits
+/// bound that work. See `core_resolver::validation::document_limits` for what each one bounds.
+pub fn document_limits(env: &dyn Environment) -> Result<DocumentLimits, SystemLoadingError> {
+    let defaults = DocumentLimits::default();
+
+    Ok(DocumentLimits {
+        max_nesting_depth: positive_limit(env, EXO_MAX_DOCUMENT_DEPTH, defaults.max_nesting_depth)?,
+        max_fragment_depth: positive_limit(
+            env,
+            EXO_MAX_FRAGMENT_DEPTH,
+            defaults.max_fragment_depth,
+        )?,
+        max_fragment_spreads: positive_limit(
+            env,
+            EXO_MAX_FRAGMENT_SPREADS,
+            defaults.max_fragment_spreads,
+        )?,
+    })
+}
+
+fn positive_limit(
+    env: &dyn Environment,
+    name: &str,
+    default: usize,
+) -> Result<usize, SystemLoadingError> {
+    match env.get(name) {
+        Some(value) => match value.parse::<usize>() {
+            Ok(v) if v > 0 => Ok(v),
+            _ => Err(SystemLoadingError::Config(format!(
+                "{name} env var must be set to a positive integer"
+            ))),
+        },
+        None => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exo_env::MapEnvironment;
+
+    #[test]
+    fn document_limits_default_when_unset() {
+        let env = MapEnvironment::default();
+        assert_eq!(document_limits(&env).unwrap(), DocumentLimits::default());
+    }
+
+    #[test]
+    fn document_limits_read_from_env() {
+        let env = MapEnvironment::from([
+            (EXO_MAX_DOCUMENT_DEPTH, "100"),
+            (EXO_MAX_FRAGMENT_DEPTH, "10"),
+            (EXO_MAX_FRAGMENT_SPREADS, "50"),
+        ]);
+        assert_eq!(
+            document_limits(&env).unwrap(),
+            DocumentLimits {
+                max_nesting_depth: 100,
+                max_fragment_depth: 10,
+                max_fragment_spreads: 50,
+            }
+        );
+    }
+
+    #[test]
+    fn document_limits_refuse_zero_and_garbage() {
+        for name in [
+            EXO_MAX_DOCUMENT_DEPTH,
+            EXO_MAX_FRAGMENT_DEPTH,
+            EXO_MAX_FRAGMENT_SPREADS,
+        ] {
+            for bad in ["0", "-1", "lots", ""] {
+                let env = MapEnvironment::from([(name, bad)]);
+                assert!(
+                    document_limits(&env).is_err(),
+                    "{name}={bad:?} should be refused"
+                );
+            }
+        }
+    }
 }
